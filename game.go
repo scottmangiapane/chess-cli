@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"strconv"
 	"strings"
 )
@@ -13,128 +12,85 @@ type Move struct {
 	After  string
 }
 
-func PanelLines(playerColor string, history []Move, depth, skill int, notice, result string, theme Theme, width int) []string {
-	if width < 12 {
-		width = 12
-	}
-	colorName := "White"
-	if playerColor == "b" {
-		colorName = "Black"
-	}
-	lines := []string{
-		PaintText("YOU: "+colorName, theme.Text),
-		PaintText(fmt.Sprintf("STOCKFISH · DEPTH %d · SKILL %d", depth, skill), theme.Muted),
-		"",
-		PaintText("MOVES", theme.Accent),
-	}
-
-	if len(history) == 0 {
-		lines = append(lines, PaintText("No moves yet", theme.Muted))
-	} else {
-		first := ((len(history)+1)/2 - 4) * 2
-		if first < 0 {
-			first = 0
-		}
-		if first > 0 {
-			lines = append(lines, PaintText(fmt.Sprintf("… %d earlier moves", first/2), theme.Muted))
-		}
-		for i := first; i < len(history); i += 2 {
-			moveLine := fmt.Sprintf("%d. %s", i/2+1, history[i].SAN)
-			if i+1 < len(history) {
-				moveLine += "  " + history[i+1].SAN
-			}
-			lines = append(lines, wrapText(moveLine, width)...)
-		}
-	}
-
-	if result != "*" {
-		lines = append(lines, "", PaintText("RESULT: "+result, theme.Accent))
-	}
-	if notice != "" {
-		lines = append(lines, "")
-		lines = append(lines, wrapText(notice, width)...)
-	}
-	return lines
+// Game always starts from the standard position. Colors are "w" or "b", and
+// Result uses PGN notation, with "*" meaning the game is still in progress.
+type Game struct {
+	FEN         string
+	History     []Move
+	Result      string
+	PlayerColor string
 }
 
-func wrapText(text string, width int) []string {
-	words := strings.Fields(text)
-	if len(words) == 0 {
-		return nil
+func newGame(playerColor string) Game {
+	return Game{FEN: InitialFEN, Result: "*", PlayerColor: playerColor}
+}
+
+// play applies a legal move. san must not have a check suffix yet.
+func (g *Game) play(stockfish *Stockfish, uci, san string) error {
+	after, inCheck, err := stockfish.Inspect(g.FEN, uci)
+	if err != nil {
+		return err
 	}
-	var lines []string
-	line := words[0]
-	for _, word := range words[1:] {
-		if len(line)+1+len(word) > width {
-			lines = append(lines, line)
-			line = word
+	if inCheck {
+		replies, err := stockfish.LegalMoves(after)
+		if err != nil {
+			return err
+		}
+		if len(replies) == 0 {
+			san += "#"
 		} else {
-			line += " " + word
+			san += "+"
 		}
 	}
-	return append(lines, line)
+	g.History = append(g.History, Move{UCI: uci, SAN: san, Before: g.FEN, After: after})
+	g.FEN = after
+	return nil
 }
 
-// AddCheckSuffix adds + or # based on the resulting position.
-func AddCheckSuffix(stockfish *Stockfish, fen, san, checkers string) (string, error) {
-	if strings.TrimSpace(checkers) == "" || strings.TrimSpace(checkers) == "(none)" {
-		return san, nil
-	}
-	legal, err := stockfish.LegalMoves(fen)
+// updateResult sets Result from the rules of chess and returns a message
+// describing how the game ended, if it did.
+func (g *Game) updateResult(stockfish *Stockfish) (string, error) {
+	legal, err := stockfish.LegalMoves(g.FEN)
 	if err != nil {
 		return "", err
 	}
-	if len(legal) == 0 {
-		return san + "#", nil
-	}
-	return san + "+", nil
-}
-
-// GameStatus returns the PGN result and a human-readable message.
-// A nonempty result other than "*" means the game has ended.
-func GameStatus(stockfish *Stockfish, history []Move, fen string) (string, string, error) {
-	legal, err := stockfish.LegalMoves(fen)
-	if err != nil {
-		return "*", "", err
-	}
 	if len(legal) > 0 {
-		if notice := drawNotice(history, fen); notice != "" {
-			return "1/2-1/2", notice, nil
+		notice := g.drawNotice()
+		g.Result = "*"
+		if notice != "" {
+			g.Result = "1/2-1/2"
 		}
-		return "*", "", nil
+		return notice, nil
 	}
-	_, checkers, err := stockfish.Inspect(fen)
+
+	_, inCheck, err := stockfish.Inspect(g.FEN)
 	if err != nil {
-		return "*", "", err
+		return "", err
 	}
-	fields := strings.Fields(fen)
-	if len(fields) < 2 {
-		return "*", "", fmt.Errorf("invalid FEN: %s", fen)
-	}
-	inCheck := strings.TrimSpace(checkers) != "" && strings.TrimSpace(checkers) != "(none)"
 	if !inCheck {
-		return "1/2-1/2", "Draw by stalemate.", nil
+		g.Result = "1/2-1/2"
+		return "Draw by stalemate.", nil
 	}
-	if fields[1] == "w" {
-		return "0-1", "Checkmate. Black wins.", nil
+	if sideToMove(g.FEN) == "w" {
+		g.Result = "0-1"
+		return "Checkmate. Black wins.", nil
 	}
-	return "1-0", "Checkmate. White wins.", nil
+	g.Result = "1-0"
+	return "Checkmate. White wins.", nil
 }
 
-// drawNotice describes the draw rule that ends the game at fen, or returns ""
-// if none applies. Stalemate is handled by GameStatus.
-func drawNotice(history []Move, fen string) string {
-	if insufficientMaterial(fen) {
+// drawNotice covers the draws that can happen while legal moves remain.
+func (g *Game) drawNotice() string {
+	if insufficientMaterial(g.FEN) {
 		return "Draw by insufficient material."
 	}
 
-	// history always starts from the standard starting position.
-	current := positionKey(fen)
+	current := positionKey(g.FEN)
 	seen := 0
 	if positionKey(InitialFEN) == current {
 		seen++
 	}
-	for _, move := range history {
+	for _, move := range g.History {
 		if positionKey(move.After) == current {
 			seen++
 		}
@@ -143,28 +99,51 @@ func drawNotice(history []Move, fen string) string {
 		return "Draw by threefold repetition."
 	}
 
-	if fields := strings.Fields(fen); len(fields) >= 5 {
-		if halfmoves, err := strconv.Atoi(fields[4]); err == nil && halfmoves >= 100 {
-			return "Draw by the fifty-move rule."
-		}
+	halfmoves, err := strconv.Atoi(strings.Fields(g.FEN)[4])
+	if err == nil && halfmoves >= 100 {
+		return "Draw by the fifty-move rule."
 	}
 	return ""
+}
+
+// undo returns to the player's previous turn, taking back Stockfish's reply if
+// there was one. It reports whether there was a turn to undo.
+func (g *Game) undo() bool {
+	remove := 1
+	if sideToMove(g.FEN) == g.PlayerColor {
+		remove = 2
+	}
+	if len(g.History) < remove {
+		return false
+	}
+	keep := len(g.History) - remove
+	g.FEN = g.History[keep].Before
+	g.History = g.History[:keep]
+	g.Result = "*"
+	return true
+}
+
+func sideToMove(fen string) string {
+	return strings.Fields(fen)[1]
+}
+
+func colorName(color string) string {
+	if color == "b" {
+		return "Black"
+	}
+	return "White"
 }
 
 // positionKey drops the move counters from a FEN, leaving the fields that
 // decide whether two positions are the same for repetition purposes.
 func positionKey(fen string) string {
-	fields := strings.Fields(fen)
-	if len(fields) > 4 {
-		fields = fields[:4]
-	}
-	return strings.Join(fields, " ")
+	return strings.Join(strings.Fields(fen)[:4], " ")
 }
 
 // insufficientMaterial reports positions where neither side can ever mate:
 // bare kings, a single minor piece, or only bishops on one square color.
 func insufficientMaterial(fen string) bool {
-	board, _, _ := ParseBoard(fen)
+	board := parseBoard(fen)
 	knights := 0
 	var bishops [2]int
 	for r, rank := range board {
@@ -184,31 +163,4 @@ func insufficientMaterial(fen string) bool {
 		return knights == 1 && bishops[0]+bishops[1] == 0
 	}
 	return bishops[0] == 0 || bishops[1] == 0
-}
-
-func Undo(history []Move, fen, playerColor string) ([]Move, string, bool) {
-	if len(history) == 0 {
-		return history, fen, false
-	}
-	lastMoveColor := "w"
-	if (len(history)-1)%2 == 1 {
-		lastMoveColor = "b"
-	}
-	remove := 1
-	if lastMoveColor != playerColor {
-		if len(history) < 2 {
-			return history, fen, false
-		}
-		previousMoveColor := "w"
-		if (len(history)-2)%2 == 1 {
-			previousMoveColor = "b"
-		}
-		if previousMoveColor != playerColor {
-			return history, fen, false
-		}
-		remove = 2
-	}
-	fen = history[len(history)-remove].Before
-	history = history[:len(history)-remove]
-	return history, fen, true
 }

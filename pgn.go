@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"regexp"
@@ -13,17 +14,10 @@ const DefaultPGNFile = "game.pgn"
 
 var pgnTagPattern = regexp.MustCompile(`^\[([A-Za-z0-9_]+)\s+"((?:\\.|[^"\\])*)"\]$`)
 
-func SavePGN(path string, history []Move, result, playerColor string) error {
-	if result == "" {
-		result = "*"
-	}
-	if playerColor != "b" {
-		playerColor = "w"
-	}
-
+func savePGN(path string, game Game) error {
 	white, black := "Player", "Stockfish"
-	if playerColor == "b" {
-		white, black = "Stockfish", "Player"
+	if game.PlayerColor == "b" {
+		white, black = black, white
 	}
 
 	var out strings.Builder
@@ -33,124 +27,108 @@ func SavePGN(path string, history []Move, result, playerColor string) error {
 	fmt.Fprintln(&out, `[Round "1"]`)
 	fmt.Fprintf(&out, "[White \"%s\"]\n", white)
 	fmt.Fprintf(&out, "[Black \"%s\"]\n", black)
-	fmt.Fprintf(&out, "[Result \"%s\"]\n\n", result)
+	fmt.Fprintf(&out, "[Result \"%s\"]\n\n", game.Result)
 
-	for i, move := range history {
+	for i, move := range game.History {
 		if i%2 == 0 {
 			fmt.Fprintf(&out, "%d. ", i/2+1)
 		}
-		out.WriteString(move.SAN)
-		out.WriteByte(' ')
+		out.WriteString(move.SAN + " ")
 	}
-	out.WriteString(result)
-	out.WriteByte('\n')
+	out.WriteString(game.Result + "\n")
 
 	return os.WriteFile(path, []byte(out.String()), 0644)
 }
 
-// LoadPGN loads a standard-starting-position game by replaying each SAN move
-// through Stockfish. It returns a complete new game state only on success.
-func LoadPGN(stockfish *Stockfish, path, defaultPlayerColor string) (string, []Move, string, string, error) {
+// loadPGN replays the first game in a PGN file. The player's color comes from
+// the tags savePGN writes, or defaultColor if they are missing.
+func loadPGN(stockfish *Stockfish, path, defaultColor string) (Game, error) {
+	game := newGame(defaultColor)
+	movetext, err := readPGN(path, &game)
+	if err != nil {
+		return Game{}, err
+	}
+	tokens, err := tokenizePGNMovetext(movetext)
+	if err != nil {
+		return Game{}, fmt.Errorf("parse %s: %w", path, err)
+	}
+
+	for _, token := range tokens {
+		if isPGNResult(token) {
+			game.Result = token
+			break
+		}
+		if err := playPGNMove(stockfish, &game, token); err != nil {
+			return Game{}, fmt.Errorf("PGN move %q at ply %d: %w", token, len(game.History)+1, err)
+		}
+	}
+
+	if game.Result == "*" {
+		if _, err := game.updateResult(stockfish); err != nil {
+			return Game{}, fmt.Errorf("check loaded game status: %w", err)
+		}
+	}
+	if !isPGNResult(game.Result) {
+		return Game{}, fmt.Errorf("invalid PGN result %q", game.Result)
+	}
+	return game, nil
+}
+
+// readPGN applies the first game's tags to game and returns its movetext.
+func readPGN(path string, game *Game) (string, error) {
 	file, err := os.Open(path)
 	if err != nil {
-		return "", nil, "", defaultPlayerColor, fmt.Errorf("open %s: %w", path, err)
+		return "", err
 	}
 	defer file.Close()
 
 	var movetext strings.Builder
-	playerColor := defaultPlayerColor
-	declaredResult := ""
 	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 4096), 1024*1024)
+	scanner.Buffer(nil, 1024*1024)
 	for scanner.Scan() {
 		line := strings.TrimPrefix(strings.TrimSpace(scanner.Text()), "\uFEFF")
-		if matches := pgnTagPattern.FindStringSubmatch(line); matches != nil {
-			if strings.TrimSpace(movetext.String()) != "" {
-				break // A second game starts here; only the first is loaded.
-			}
-			key, value := strings.ToLower(matches[1]), unescapePGNTag(matches[2])
-			switch key {
-			case "white":
-				if strings.EqualFold(value, "Player") {
-					playerColor = "w"
-				}
-			case "black":
-				if strings.EqualFold(value, "Player") {
-					playerColor = "b"
-				}
-			case "result":
-				declaredResult = value
-			case "fen":
-				return "", nil, "", playerColor, fmt.Errorf("%s uses a custom starting position; only standard chess games are supported", path)
-			case "setup":
-				if value == "1" {
-					return "", nil, "", playerColor, fmt.Errorf("%s uses a custom starting position; only standard chess games are supported", path)
-				}
-			}
+		tag := pgnTagPattern.FindStringSubmatch(line)
+		if tag == nil {
+			movetext.WriteString(line + "\n")
 			continue
 		}
-		movetext.WriteString(line)
-		movetext.WriteByte('\n')
+		if strings.TrimSpace(movetext.String()) != "" {
+			break // A second game starts here.
+		}
+		if err := applyPGNTag(game, strings.ToLower(tag[1]), tag[2]); err != nil {
+			return "", err
+		}
 	}
 	if err := scanner.Err(); err != nil {
-		return "", nil, "", playerColor, fmt.Errorf("read %s: %w", path, err)
+		return "", fmt.Errorf("read %s: %w", path, err)
 	}
-
-	tokens, err := tokenizePGNMovetext(movetext.String())
-	if err != nil {
-		return "", nil, "", playerColor, fmt.Errorf("parse %s: %w", path, err)
-	}
-
-	fen := InitialFEN
-	var history []Move
-	result := declaredResult
-	ply := 0
-	for _, token := range tokens {
-		if isPGNResult(token) {
-			result = token
-			break
-		}
-		if token == "" || strings.HasPrefix(token, "$") || strings.EqualFold(token, "e.p.") {
-			continue
-		}
-
-		legal, err := stockfish.LegalMoves(fen)
-		if err != nil {
-			return "", nil, "", playerColor, fmt.Errorf("read legal moves at ply %d: %w", ply+1, err)
-		}
-		uci, san, err := ResolveMove(fen, token, legal)
-		if err != nil {
-			return "", nil, "", playerColor, fmt.Errorf("invalid PGN move %q at ply %d: %w", token, ply+1, err)
-		}
-		after, checkers, err := stockfish.Inspect(fen, uci)
-		if err != nil {
-			return "", nil, "", playerColor, fmt.Errorf("apply PGN move %q at ply %d: %w", token, ply+1, err)
-		}
-		san, err = AddCheckSuffix(stockfish, after, san, checkers)
-		if err != nil {
-			return "", nil, "", playerColor, fmt.Errorf("inspect PGN move %q at ply %d: %w", token, ply+1, err)
-		}
-		history = append(history, Move{UCI: uci, SAN: san, Before: fen, After: after})
-		fen = after
-		ply++
-	}
-
-	if result == "" || result == "*" {
-		result, _, err = GameStatus(stockfish, history, fen)
-		if err != nil {
-			return "", nil, "", playerColor, fmt.Errorf("check loaded game status: %w", err)
-		}
-	}
-	if !isPGNResult(result) {
-		return "", nil, "", playerColor, fmt.Errorf("invalid PGN result %q", result)
-	}
-
-	return fen, history, result, playerColor, nil
+	return movetext.String(), nil
 }
 
-func unescapePGNTag(value string) string {
-	value = strings.ReplaceAll(value, `\"`, `"`)
-	return strings.ReplaceAll(value, `\\`, `\`)
+func applyPGNTag(game *Game, key, value string) error {
+	switch {
+	case key == "white" && strings.EqualFold(value, "Player"):
+		game.PlayerColor = "w"
+	case key == "black" && strings.EqualFold(value, "Player"):
+		game.PlayerColor = "b"
+	case key == "result" && value != "":
+		game.Result = value
+	case key == "fen", key == "setup" && value == "1":
+		return errors.New("custom starting positions are not supported")
+	}
+	return nil
+}
+
+func playPGNMove(stockfish *Stockfish, game *Game, token string) error {
+	legal, err := stockfish.LegalMoves(game.FEN)
+	if err != nil {
+		return err
+	}
+	uci, san, err := resolveMove(game.FEN, token, legal)
+	if err != nil {
+		return err
+	}
+	return game.play(stockfish, uci, san)
 }
 
 func isPGNResult(token string) bool {
@@ -162,10 +140,9 @@ func isPGNResult(token string) bool {
 	}
 }
 
-// tokenizePGNMovetext removes comments and variations, then separates move
+// tokenizePGNMovetext removes comments, variations, and annotations, then separates move
 // numbers from SAN even when they are attached (for example, "1.e4").
 func tokenizePGNMovetext(input string) ([]string, error) {
-	input = strings.TrimPrefix(input, "\uFEFF")
 	var clean strings.Builder
 	braceDepth, variationDepth := 0, 0
 	inLineComment := false
@@ -218,20 +195,11 @@ func tokenizePGNMovetext(input string) ([]string, error) {
 
 	var tokens []string
 	for _, raw := range strings.Fields(clean.String()) {
-		token := strings.TrimSpace(raw)
-		if token == "" {
-			continue
+		token := stripPGNMoveNumber(raw)
+		isAnnotation := strings.Trim(token, "!?") == "" || strings.HasPrefix(token, "$")
+		if !isAnnotation && !strings.EqualFold(token, "e.p.") {
+			tokens = append(tokens, token)
 		}
-		token = stripPGNMoveNumber(token)
-		if token == "" {
-			continue
-		}
-		// Ignore standalone annotation glyphs; attached glyphs are removed by
-		// ResolveMove's SAN normalization.
-		if token == "!" || token == "?" || token == "!!" || token == "??" || token == "!?" || token == "?!" {
-			continue
-		}
-		tokens = append(tokens, token)
 	}
 	return tokens, nil
 }

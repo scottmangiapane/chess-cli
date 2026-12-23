@@ -15,7 +15,6 @@ import (
 
 const (
 	DefaultStockfishName = "stockfish"
-	StockfishStartupWait = 10 * time.Second
 	StockfishCommandWait = 10 * time.Second
 	StockfishMaxThink    = 30 * time.Second
 	MaxSkill             = 20
@@ -27,7 +26,7 @@ type Stockfish struct {
 	lines chan string
 }
 
-func ResolveStockfishPath(path string) (string, error) {
+func resolveStockfishPath(path string) (string, error) {
 	path = strings.TrimSpace(path)
 	if path == "" {
 		path = DefaultStockfishName
@@ -55,8 +54,8 @@ func ResolveStockfishPath(path string) (string, error) {
 	return resolved, nil
 }
 
-func StartStockfish(path string, threads, hashMB int) (*Stockfish, error) {
-	resolved, err := ResolveStockfishPath(path)
+func startStockfish(path string, threads, hashMB int) (*Stockfish, error) {
+	resolved, err := resolveStockfishPath(path)
 	if err != nil {
 		return nil, err
 	}
@@ -97,10 +96,7 @@ func StartStockfish(path string, threads, hashMB int) (*Stockfish, error) {
 		return nil, err
 	}
 
-	if err := s.Send("uci"); err != nil {
-		return fail(fmt.Errorf("start UCI handshake: %w", err))
-	}
-	name, err := s.waitForUCI(StockfishStartupWait)
+	name, err := s.handshake()
 	if err != nil {
 		return fail(fmt.Errorf("Stockfish did not complete its UCI handshake: %w", err))
 	}
@@ -117,10 +113,7 @@ func StartStockfish(path string, threads, hashMB int) (*Stockfish, error) {
 	if err := s.Ready(); err != nil {
 		return fail(fmt.Errorf("initialize Stockfish: %w", err))
 	}
-	if err := s.Send("ucinewgame"); err != nil {
-		return fail(err)
-	}
-	if err := s.Ready(); err != nil {
+	if err := s.NewGame(); err != nil {
 		return fail(fmt.Errorf("initialize new Stockfish game: %w", err))
 	}
 
@@ -145,86 +138,72 @@ func StartStockfish(path string, threads, hashMB int) (*Stockfish, error) {
 }
 
 func (s *Stockfish) Send(command string) error {
-	if s == nil || s.input == nil {
-		return errors.New("Stockfish is not running")
-	}
 	if _, err := fmt.Fprintln(s.input, command); err != nil {
 		return fmt.Errorf("write to Stockfish: %w", err)
 	}
 	return nil
 }
 
-func (s *Stockfish) waitForUCI(timeout time.Duration) (string, error) {
+// readUntil passes each line of output to handle until it returns true.
+func (s *Stockfish) readUntil(timeout time.Duration, handle func(line string) bool) error {
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
-
-	var name string
 	for {
 		select {
 		case line, ok := <-s.lines:
 			if !ok {
-				return "", errors.New("process exited before completing the UCI handshake")
+				return errors.New("Stockfish closed its output")
 			}
-			line = strings.TrimSpace(line)
-			if strings.HasPrefix(line, "id name ") {
-				name = strings.TrimSpace(strings.TrimPrefix(line, "id name "))
-			}
-			if line == "uciok" {
-				if name == "" {
-					return "", errors.New("UCI handshake did not include a Stockfish name")
-				}
-				return name, nil
+			if handle(strings.TrimSpace(line)) {
+				return nil
 			}
 		case <-timer.C:
-			return "", fmt.Errorf("timed out after %s waiting for uciok", timeout)
+			return fmt.Errorf("Stockfish did not respond within %s", timeout)
 		}
 	}
+}
+
+// handshake switches the engine to UCI mode and returns its name.
+func (s *Stockfish) handshake() (string, error) {
+	if err := s.Send("uci"); err != nil {
+		return "", err
+	}
+	var name string
+	err := s.readUntil(StockfishCommandWait, func(line string) bool {
+		if strings.HasPrefix(line, "id name ") {
+			name = strings.TrimPrefix(line, "id name ")
+		}
+		return line == "uciok"
+	})
+	return name, err
 }
 
 func (s *Stockfish) Ready() error {
 	if err := s.Send("isready"); err != nil {
 		return err
 	}
-	return s.waitFor("readyok", StockfishCommandWait)
+	return s.readUntil(StockfishCommandWait, func(line string) bool {
+		return line == "readyok"
+	})
 }
 
-func (s *Stockfish) waitFor(expected string, timeout time.Duration) error {
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-	for {
-		select {
-		case line, ok := <-s.lines:
-			if !ok {
-				return fmt.Errorf("Stockfish exited before responding with %s", expected)
-			}
-			if strings.TrimSpace(line) == expected {
-				return nil
-			}
-		case <-timer.C:
-			return fmt.Errorf("timed out after %s waiting for %s", timeout, expected)
-		}
+func (s *Stockfish) NewGame() error {
+	if err := s.Send("ucinewgame"); err != nil {
+		return err
 	}
+	return s.Ready()
 }
 
-func (s *Stockfish) terminate() {
-	if s == nil || s.cmd == nil || s.cmd.Process == nil {
-		return
-	}
-	if s.input != nil {
-		_ = s.input.Close()
-	}
-	_ = s.cmd.Process.Kill()
+// Close asks Stockfish to exit; terminate is for when it may not be responding.
+func (s *Stockfish) Close() {
+	_ = s.Send("quit")
+	_ = s.input.Close()
 	_ = s.cmd.Wait()
 }
 
-func (s *Stockfish) Close() {
-	if s == nil || s.cmd == nil || s.cmd.Process == nil {
-		return
-	}
-	_ = s.Send("quit")
-	if s.input != nil {
-		_ = s.input.Close()
-	}
+func (s *Stockfish) terminate() {
+	_ = s.input.Close()
+	_ = s.cmd.Process.Kill()
 	_ = s.cmd.Wait()
 }
 
@@ -243,74 +222,44 @@ func (s *Stockfish) LegalMoves(fen string) ([]string, error) {
 	if err := s.Send("go perft 1"); err != nil {
 		return nil, err
 	}
-
-	timer := time.NewTimer(StockfishCommandWait)
-	defer timer.Stop()
 	var moves []string
-	for {
-		select {
-		case line, ok := <-s.lines:
-			if !ok {
-				return nil, errors.New("Stockfish closed its output during perft")
-			}
-			if strings.HasPrefix(line, "Nodes searched:") {
-				return moves, nil
-			}
-			fields := strings.Fields(line)
-			if len(fields) == 0 {
-				continue
-			}
-			move := strings.TrimSuffix(fields[0], ":")
-			if IsUCIMove(move) {
-				moves = append(moves, move)
-			}
-		case <-timer.C:
-			return nil, fmt.Errorf("timed out after %s waiting for Stockfish perft output", StockfishCommandWait)
+	err := s.readUntil(StockfishCommandWait, func(line string) bool {
+		if move, _, found := strings.Cut(line, ":"); found && isUCIMove(move) {
+			moves = append(moves, move)
 		}
-	}
+		return strings.HasPrefix(line, "Nodes searched:")
+	})
+	return moves, err
 }
 
-func (s *Stockfish) Inspect(fen string, moves ...string) (string, string, error) {
+// Inspect plays moves from fen and returns the resulting FEN and whether the
+// side to move is in check.
+func (s *Stockfish) Inspect(fen string, moves ...string) (string, bool, error) {
 	if err := s.Position(fen, moves...); err != nil {
-		return "", "", err
+		return "", false, err
 	}
 	if err := s.Send("d"); err != nil {
-		return "", "", err
+		return "", false, err
 	}
 	if err := s.Send("isready"); err != nil {
-		return "", "", err
+		return "", false, err
 	}
-
-	timer := time.NewTimer(StockfishCommandWait)
-	defer timer.Stop()
-	var resultFEN, checkers string
-	var sawFEN, sawCheckers bool
-	for {
-		select {
-		case line, ok := <-s.lines:
-			if !ok {
-				return "", "", errors.New("Stockfish closed its output during position inspection")
-			}
-			switch {
-			case strings.HasPrefix(line, "Fen:"):
-				resultFEN = strings.TrimSpace(strings.TrimPrefix(line, "Fen:"))
-				sawFEN = true
-			case strings.HasPrefix(line, "Checkers:"):
-				checkers = strings.TrimSpace(strings.TrimPrefix(line, "Checkers:"))
-				sawCheckers = true
-			case strings.TrimSpace(line) == "readyok":
-				if !sawFEN || resultFEN == "" {
-					return "", "", errors.New("Stockfish did not return a FEN")
-				}
-				if !sawCheckers {
-					return "", "", errors.New("Stockfish did not return checker information")
-				}
-				return resultFEN, checkers, nil
-			}
-		case <-timer.C:
-			return "", "", fmt.Errorf("timed out after %s inspecting Stockfish position", StockfishCommandWait)
+	var after string
+	var inCheck, sawCheckers bool
+	err := s.readUntil(StockfishCommandWait, func(line string) bool {
+		if strings.HasPrefix(line, "Fen:") {
+			after = strings.TrimSpace(strings.TrimPrefix(line, "Fen:"))
 		}
+		if strings.HasPrefix(line, "Checkers:") {
+			inCheck = strings.TrimSpace(strings.TrimPrefix(line, "Checkers:")) != ""
+			sawCheckers = true
+		}
+		return line == "readyok"
+	})
+	if err == nil && (after == "" || !sawCheckers) {
+		err = errors.New("Stockfish did not describe the position")
 	}
+	return after, inCheck, err
 }
 
 // BestMove searches the position reached by playing history from the standard
@@ -331,24 +280,17 @@ func (s *Stockfish) BestMove(history []Move, depth, skill int) (string, error) {
 		return "", err
 	}
 
-	timeout := StockfishMaxThink + StockfishCommandWait
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-	for {
-		select {
-		case line, ok := <-s.lines:
-			if !ok {
-				return "", errors.New("Stockfish closed its output")
-			}
-			fields := strings.Fields(line)
-			if len(fields) >= 2 && fields[0] == "bestmove" {
-				if fields[1] == "(none)" || fields[1] == "0000" {
-					return "", nil
-				}
-				return fields[1], nil
-			}
-		case <-timer.C:
-			return "", fmt.Errorf("timed out after %s waiting for a move", timeout)
+	var best string
+	err := s.readUntil(StockfishMaxThink+StockfishCommandWait, func(line string) bool {
+		fields := strings.Fields(line)
+		if len(fields) < 2 || fields[0] != "bestmove" {
+			return false
 		}
+		best = fields[1]
+		return true
+	})
+	if err == nil && !isUCIMove(best) {
+		err = errors.New("Stockfish found no move")
 	}
+	return best, err
 }
