@@ -211,3 +211,24 @@ func TestLoadPGNReadsOnlyFirstGame(t *testing.T) {
 		t.Errorf("got %+v, %v", game, err)
 	}
 }
+
+func TestBoardHighlightsLastMove(t *testing.T) {
+	game := newGame("w")
+	config := Config{Theme: "classic", Pieces: "letters"}
+	highlight := colorCode(48, themes["classic"].LastMove)
+	countPerLine := func() (counts []int) {
+		for _, line := range boardLines(game, config, false) {
+			counts = append(counts, strings.Count(line, highlight))
+		}
+		return counts
+	}
+
+	if got, want := countPerLine(), make([]int, 10); !reflect.DeepEqual(got, want) {
+		t.Errorf("new game: got %v, want no highlights", got)
+	}
+	// The board follows two header lines, so rank 4 is line 6 and rank 2 is line 8.
+	game.History = []Move{{UCI: "e2e4"}}
+	if got, want := countPerLine(), []int{0, 0, 0, 0, 0, 0, 1, 0, 1, 0}; !reflect.DeepEqual(got, want) {
+		t.Errorf("after e2e4: got %v, want %v", got, want)
+	}
+}

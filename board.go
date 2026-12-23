@@ -28,3 +28,7 @@ func parseBoard(fen string) Board {
 func parseSquare(name string) (row, col int) {
 	return int('8' - name[1]), int(name[0] - 'a')
 }
+
+func squareName(row, col int) string {
+	return string([]byte{'a' + byte(col), '8' - byte(row)})
+}

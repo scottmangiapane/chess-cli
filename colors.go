@@ -5,6 +5,7 @@ import "fmt"
 type Theme struct {
 	LightSquare string
 	DarkSquare  string
+	LastMove    string
 	WhitePiece  string
 	BlackPiece  string
 	Text        string
@@ -14,15 +15,15 @@ type Theme struct {
 
 var themes = map[string]Theme{
 	"classic": {
-		LightSquare: "#f0d9b5", DarkSquare: "#b58863",
+		LightSquare: "#f0d9b5", DarkSquare: "#b58863", LastMove: "#a9a238",
 		WhitePiece: "#fffdf4", BlackPiece: "#171717", Text: "#eeeeee", Muted: "#a3a3a3", Accent: "#e0b35a",
 	},
 	"midnight": {
-		LightSquare: "#718096", DarkSquare: "#334155",
+		LightSquare: "#718096", DarkSquare: "#334155", LastMove: "#0e7490",
 		WhitePiece: "#f8fafc", BlackPiece: "#111827", Text: "#e2e8f0", Muted: "#94a3b8", Accent: "#38bdf8",
 	},
 	"forest": {
-		LightSquare: "#e4e8cf", DarkSquare: "#6b8e5a",
+		LightSquare: "#e4e8cf", DarkSquare: "#6b8e5a", LastMove: "#c9a227",
 		WhitePiece: "#fffdf0", BlackPiece: "#102015", Text: "#e7efe1", Muted: "#a5b99f", Accent: "#c1dc91",
 	},
 }

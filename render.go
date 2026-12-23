@@ -54,6 +54,11 @@ func boardLines(game Game, config Config, compact bool) []string {
 		margin, cellEnd = " ", ""
 	}
 
+	lastMove := ""
+	if len(game.History) > 0 {
+		lastMove = game.History[len(game.History)-1].UCI
+	}
+
 	labels := " " + margin
 	for col := 0; col < 8; col++ {
 		file := 'a' + rune(col)
@@ -85,6 +90,9 @@ func boardLines(game Game, config Config, compact bool) []string {
 			}
 			if (row+col)%2 == 0 {
 				background = theme.LightSquare
+			}
+			if strings.Contains(lastMove, squareName(row, col)) {
+				background = theme.LastMove
 			}
 			line += paint(" "+pieceLabel(piece, config.Pieces)+cellEnd, foreground, background)
 		}
