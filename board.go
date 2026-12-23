@@ -145,7 +145,7 @@ func BoardLines(fen, playerColor, pieceStyle string, theme Theme, compact bool) 
 	return lines
 }
 
-func RenderGame(fen, playerColor string, history []Move, depth int, notice, result, pieceStyle string, theme Theme, width int) {
+func RenderGame(fen, playerColor string, history []Move, depth, skill int, notice, result, pieceStyle string, theme Theme, width int) {
 	compact := width < 48
 	board := BoardLines(fen, playerColor, pieceStyle, theme, compact)
 	panelWidth := 32
@@ -155,7 +155,7 @@ func RenderGame(fen, playerColor string, history []Move, depth int, notice, resu
 			panelWidth = 12
 		}
 	}
-	panel := PanelLines(playerColor, history, depth, notice, result, theme, panelWidth)
+	panel := PanelLines(playerColor, history, depth, skill, notice, result, theme, panelWidth)
 
 	if width >= 68 && !compact {
 		for i := 0; i < len(board) || i < len(panel); i++ {

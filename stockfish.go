@@ -17,6 +17,8 @@ const (
 	DefaultStockfishName = "stockfish"
 	StockfishStartupWait = 10 * time.Second
 	StockfishCommandWait = 10 * time.Second
+	StockfishMaxThink    = 30 * time.Second
+	MaxSkill             = 20
 )
 
 type Stockfish struct {
@@ -150,14 +152,6 @@ func (s *Stockfish) Send(command string) error {
 		return fmt.Errorf("write to Stockfish: %w", err)
 	}
 	return nil
-}
-
-func (s *Stockfish) nextLine() (string, error) {
-	line, ok := <-s.lines
-	if !ok {
-		return "", errors.New("Stockfish closed its output")
-	}
-	return line, nil
 }
 
 func (s *Stockfish) waitForUCI(timeout time.Duration) (string, error) {
@@ -319,25 +313,42 @@ func (s *Stockfish) Inspect(fen string, moves ...string) (string, string, error)
 	}
 }
 
-func (s *Stockfish) BestMove(fen string, depth int) (string, error) {
-	if err := s.Position(fen); err != nil {
+// BestMove searches the position reached by playing history from the standard
+// starting position. Stockfish needs the moves, not just the current FEN, to
+// recognize repetitions.
+func (s *Stockfish) BestMove(history []Move, depth, skill int) (string, error) {
+	if err := s.Send(fmt.Sprintf("setoption name Skill Level value %d", skill)); err != nil {
 		return "", err
 	}
-	if err := s.Send(fmt.Sprintf("go depth %d", depth)); err != nil {
+	moves := make([]string, len(history))
+	for i, move := range history {
+		moves[i] = move.UCI
+	}
+	if err := s.Position(InitialFEN, moves...); err != nil {
+		return "", err
+	}
+	if err := s.Send(fmt.Sprintf("go depth %d movetime %d", depth, StockfishMaxThink.Milliseconds())); err != nil {
 		return "", err
 	}
 
+	timeout := StockfishMaxThink + StockfishCommandWait
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
 	for {
-		line, err := s.nextLine()
-		if err != nil {
-			return "", err
-		}
-		fields := strings.Fields(line)
-		if len(fields) >= 2 && fields[0] == "bestmove" {
-			if fields[1] == "(none)" || fields[1] == "0000" {
-				return "", nil
+		select {
+		case line, ok := <-s.lines:
+			if !ok {
+				return "", errors.New("Stockfish closed its output")
 			}
-			return fields[1], nil
+			fields := strings.Fields(line)
+			if len(fields) >= 2 && fields[0] == "bestmove" {
+				if fields[1] == "(none)" || fields[1] == "0000" {
+					return "", nil
+				}
+				return fields[1], nil
+			}
+		case <-timer.C:
+			return "", fmt.Errorf("timed out after %s waiting for a move", timeout)
 		}
 	}
 }

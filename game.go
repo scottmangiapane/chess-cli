@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -12,7 +13,7 @@ type Move struct {
 	After  string
 }
 
-func PanelLines(playerColor string, history []Move, depth int, notice, result string, theme Theme, width int) []string {
+func PanelLines(playerColor string, history []Move, depth, skill int, notice, result string, theme Theme, width int) []string {
 	if width < 12 {
 		width = 12
 	}
@@ -22,7 +23,7 @@ func PanelLines(playerColor string, history []Move, depth int, notice, result st
 	}
 	lines := []string{
 		PaintText("YOU: "+colorName, theme.Text),
-		PaintText(fmt.Sprintf("STOCKFISH · DEPTH %d", depth), theme.Muted),
+		PaintText(fmt.Sprintf("STOCKFISH · DEPTH %d · SKILL %d", depth, skill), theme.Muted),
 		"",
 		PaintText("MOVES", theme.Accent),
 	}
@@ -91,12 +92,15 @@ func AddCheckSuffix(stockfish *Stockfish, fen, san, checkers string) (string, er
 
 // GameStatus returns the PGN result and a human-readable message.
 // A nonempty result other than "*" means the game has ended.
-func GameStatus(stockfish *Stockfish, fen string) (string, string, error) {
+func GameStatus(stockfish *Stockfish, history []Move, fen string) (string, string, error) {
 	legal, err := stockfish.LegalMoves(fen)
 	if err != nil {
 		return "*", "", err
 	}
 	if len(legal) > 0 {
+		if notice := drawNotice(history, fen); notice != "" {
+			return "1/2-1/2", notice, nil
+		}
 		return "*", "", nil
 	}
 	_, checkers, err := stockfish.Inspect(fen)
@@ -115,6 +119,71 @@ func GameStatus(stockfish *Stockfish, fen string) (string, string, error) {
 		return "0-1", "Checkmate. Black wins.", nil
 	}
 	return "1-0", "Checkmate. White wins.", nil
+}
+
+// drawNotice describes the draw rule that ends the game at fen, or returns ""
+// if none applies. Stalemate is handled by GameStatus.
+func drawNotice(history []Move, fen string) string {
+	if insufficientMaterial(fen) {
+		return "Draw by insufficient material."
+	}
+
+	// history always starts from the standard starting position.
+	current := positionKey(fen)
+	seen := 0
+	if positionKey(InitialFEN) == current {
+		seen++
+	}
+	for _, move := range history {
+		if positionKey(move.After) == current {
+			seen++
+		}
+	}
+	if seen >= 3 {
+		return "Draw by threefold repetition."
+	}
+
+	if fields := strings.Fields(fen); len(fields) >= 5 {
+		if halfmoves, err := strconv.Atoi(fields[4]); err == nil && halfmoves >= 100 {
+			return "Draw by the fifty-move rule."
+		}
+	}
+	return ""
+}
+
+// positionKey drops the move counters from a FEN, leaving the fields that
+// decide whether two positions are the same for repetition purposes.
+func positionKey(fen string) string {
+	fields := strings.Fields(fen)
+	if len(fields) > 4 {
+		fields = fields[:4]
+	}
+	return strings.Join(fields, " ")
+}
+
+// insufficientMaterial reports positions where neither side can ever mate:
+// bare kings, a single minor piece, or only bishops on one square color.
+func insufficientMaterial(fen string) bool {
+	board, _, _ := ParseBoard(fen)
+	knights := 0
+	var bishops [2]int
+	for r, rank := range board {
+		for f, piece := range rank {
+			switch piece {
+			case 0, 'K', 'k':
+			case 'N', 'n':
+				knights++
+			case 'B', 'b':
+				bishops[(r+f)%2]++
+			default:
+				return false
+			}
+		}
+	}
+	if knights > 0 {
+		return knights == 1 && bishops[0]+bishops[1] == 0
+	}
+	return bishops[0] == 0 || bishops[1] == 0
 }
 
 func Undo(history []Move, fen, playerColor string) ([]Move, string, bool) {

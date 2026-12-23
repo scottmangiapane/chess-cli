@@ -10,11 +10,13 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type Config struct {
 	StockfishPath string
 	Depth         int
+	Skill         int
 	Threads       int
 	HashMB        int
 	NoColor       bool
@@ -26,6 +28,7 @@ func parseConfig(args []string) (Config, error) {
 	config := Config{
 		StockfishPath: DefaultStockfishName,
 		Depth:         8,
+		Skill:         MaxSkill,
 		Threads:       runtime.NumCPU(),
 		HashMB:        256,
 		Theme:         "classic",
@@ -43,6 +46,7 @@ func parseConfig(args []string) (Config, error) {
 	}
 	flags.StringVar(&config.StockfishPath, "stockfish", config.StockfishPath, "Stockfish executable path")
 	flags.IntVar(&config.Depth, "depth", config.Depth, "search depth")
+	flags.IntVar(&config.Skill, "skill", config.Skill, "Stockfish skill level, 0 (weakest) to 20")
 	flags.IntVar(&config.Threads, "threads", config.Threads, "Stockfish threads")
 	flags.IntVar(&config.HashMB, "hash-mb", config.HashMB, "Stockfish hash size in MB")
 	flags.BoolVar(&config.NoColor, "no-color", false, "disable terminal colors")
@@ -57,6 +61,9 @@ func parseConfig(args []string) (Config, error) {
 	}
 	if config.Depth < 1 || config.Threads < 1 || config.HashMB < 1 {
 		return config, errors.New("depth, threads, and hash-mb must be positive integers")
+	}
+	if config.Skill < 0 || config.Skill > MaxSkill {
+		return config, fmt.Errorf("skill must be between 0 and %d", MaxSkill)
 	}
 	themeName, err := normalizeEnum("theme", config.Theme, themeNames)
 	if err != nil {
@@ -84,8 +91,10 @@ COMMANDS
   help               Show help
   hint               Suggest a move
   depth [N]          Show or change search depth
-  undo               Undo the last turn
-  save / load        Save to or load from game.pgn
+  skill [0-20]       Show or change Stockfish's strength
+  undo               Undo the last turn, or resume a resigned game
+  save [FILE]        Save the game (default game.pgn)
+  load [FILE]        Load a game (default game.pgn)
   new [white|black]  Start a new game
   theme [classic|midnight|forest]
                      Change the board theme
@@ -102,6 +111,25 @@ func pause(reader *bufio.Scanner) {
 	if reader.Scan() {
 		// Consume the pause input.
 	}
+}
+
+func confirm(reader *bufio.Scanner, question string) bool {
+	fmt.Print("\n" + question + " [y/N] ")
+	if !reader.Scan() {
+		return false
+	}
+	answer := strings.ToLower(strings.TrimSpace(reader.Text()))
+	return answer == "y" || answer == "yes"
+}
+
+// fileArgument returns everything after the command word, so paths may contain
+// spaces, or the default PGN file if nothing was given.
+func fileArgument(input string) string {
+	path := strings.TrimSpace(strings.TrimPrefix(input, strings.Fields(input)[0]))
+	if path == "" {
+		return DefaultPGNFile
+	}
+	return path
 }
 
 func sideToMove(fen string) string {
@@ -124,26 +152,26 @@ func applyMove(stockfish *Stockfish, fen string, history []Move, uci, san string
 	}
 
 	history = append(history, Move{UCI: uci, SAN: san, Before: before, After: after})
-	result, notice, err := GameStatus(stockfish, after)
+	result, notice, err := GameStatus(stockfish, history, after)
 	return after, history, result, notice, err
 }
 
-func playStockfishTurn(stockfish *Stockfish, fen string, history []Move, depth int) (string, []Move, string, string, error) {
+func playStockfishTurn(stockfish *Stockfish, fen string, history []Move, depth, skill int) (string, []Move, string, string, error) {
 	legal, err := stockfish.LegalMoves(fen)
 	if err != nil {
 		return fen, history, "*", "", err
 	}
 	if len(legal) == 0 {
-		result, notice, statusErr := GameStatus(stockfish, fen)
+		result, notice, statusErr := GameStatus(stockfish, history, fen)
 		return fen, history, result, notice, statusErr
 	}
 
-	best, err := stockfish.BestMove(fen, depth)
+	best, err := stockfish.BestMove(history, depth, skill)
 	if err != nil {
 		return fen, history, "*", "", err
 	}
 	if best == "" {
-		result, notice, statusErr := GameStatus(stockfish, fen)
+		result, notice, statusErr := GameStatus(stockfish, history, fen)
 		return fen, history, result, notice, statusErr
 	}
 
@@ -179,6 +207,7 @@ func main() {
 	defer stockfish.Close()
 
 	depth := config.Depth
+	skill := config.Skill
 	pieceStyle := config.Pieces
 	themeName := config.Theme
 
@@ -190,6 +219,7 @@ func main() {
 	var history []Move
 	result := "*"
 	notice := ""
+	savedFile := "" // Where this game was last saved; re-saving there needs no confirmation.
 
 	for {
 		// Stockfish moves whenever it is Stockfish's turn. This handles
@@ -198,16 +228,25 @@ func main() {
 			ClearScreen()
 			fmt.Println("Stockfish is thinking...")
 			var stockfishNotice string
-			fen, history, result, stockfishNotice, err = playStockfishTurn(stockfish, fen, history, depth)
+			fen, history, result, stockfishNotice, err = playStockfishTurn(stockfish, fen, history, depth, skill)
 			if err != nil {
 				fmt.Fprintln(os.Stderr, "Stockfish:", err)
-				return
+				if len(history) > 0 {
+					path := time.Now().Format("recovered-20060102-150405.pgn")
+					if saveErr := SavePGN(path, history, "*", playerColor); saveErr != nil {
+						fmt.Fprintln(os.Stderr, "Could not save the game:", saveErr)
+					} else {
+						fmt.Fprintf(os.Stderr, "Game saved; resume it with: load %s\n", path)
+					}
+				}
+				stockfish.terminate()
+				os.Exit(1)
 			}
 			notice = stockfishNotice
 		}
 
 		ClearScreen()
-		RenderGame(fen, playerColor, history, depth, notice, result, pieceStyle, theme, TerminalWidth())
+		RenderGame(fen, playerColor, history, depth, skill, notice, result, pieceStyle, theme, TerminalWidth())
 
 		fmt.Print("\n> ")
 		if !reader.Scan() {
@@ -231,7 +270,9 @@ func main() {
 			pause(reader)
 			continue
 		case "fen":
-			notice = fen
+			// Printed outside the panel so it stays on one line for copying.
+			fmt.Println("\n" + fen)
+			pause(reader)
 			continue
 		case "theme":
 			if len(fields) == 1 {
@@ -285,6 +326,23 @@ func main() {
 				notice = fmt.Sprintf("Depth set to %d.", depth)
 			}
 			continue
+		case "skill":
+			if len(fields) == 1 {
+				notice = fmt.Sprintf("Skill level: %d.", skill)
+				continue
+			}
+			if len(fields) != 2 {
+				notice = "Usage: skill [0-20]"
+				continue
+			}
+			n, err := strconv.Atoi(fields[1])
+			if err != nil || n < 0 || n > MaxSkill {
+				notice = fmt.Sprintf("Skill must be between 0 and %d.", MaxSkill)
+			} else {
+				skill = n
+				notice = fmt.Sprintf("Skill set to %d.", skill)
+			}
+			continue
 		case "hint":
 			if result != "*" {
 				notice = "The game has ended. Start a new game to continue."
@@ -299,7 +357,8 @@ func main() {
 				notice = "There are no legal moves."
 				continue
 			}
-			best, err := stockfish.BestMove(fen, depth)
+			// Hints always use full strength, whatever the opponent's skill.
+			best, err := stockfish.BestMove(history, depth, MaxSkill)
 			if err != nil {
 				notice = "Stockfish error: " + err.Error()
 			} else if best == "" {
@@ -309,6 +368,20 @@ func main() {
 			}
 			continue
 		case "undo":
+			if result != "*" {
+				// If the rules did not end the game, it was resigned (or
+				// agreed, in a loaded PGN): resume it without losing a turn.
+				status, _, err := GameStatus(stockfish, history, fen)
+				if err != nil {
+					notice = "Stockfish error: " + err.Error()
+					continue
+				}
+				if status == "*" {
+					result = "*"
+					notice = "Game resumed."
+					continue
+				}
+			}
 			var undone bool
 			history, fen, undone = Undo(history, fen, playerColor)
 			if undone {
@@ -319,27 +392,29 @@ func main() {
 			}
 			continue
 		case "save":
-			if len(fields) != 1 {
-				notice = "Usage: save (writes to " + GamePGNFile + ")"
-				continue
+			path := fileArgument(input)
+			if path != savedFile {
+				if _, err := os.Stat(path); err == nil && !confirm(reader, "Overwrite "+path+"?") {
+					notice = "Not saved."
+					continue
+				}
 			}
-			if err := SavePGN(history, result, playerColor); err != nil {
+			if err := SavePGN(path, history, result, playerColor); err != nil {
 				notice = "Save failed: " + err.Error()
 			} else {
-				notice = "Saved " + GamePGNFile
+				savedFile = path
+				notice = "Saved " + path
 			}
 			continue
 		case "load":
-			if len(fields) != 1 {
-				notice = "Usage: load (reads " + GamePGNFile + ")"
-				continue
-			}
-			loadedFEN, loadedHistory, loadedResult, loadedColor, err := LoadPGN(stockfish, playerColor)
+			path := fileArgument(input)
+			loadedFEN, loadedHistory, loadedResult, loadedColor, err := LoadPGN(stockfish, path, playerColor)
 			if err != nil {
 				notice = "Load failed: " + err.Error()
 			} else {
 				fen, history, result, playerColor = loadedFEN, loadedHistory, loadedResult, loadedColor
-				notice = fmt.Sprintf("Loaded %s (%d half-moves).", GamePGNFile, len(history))
+				savedFile = ""
+				notice = fmt.Sprintf("Loaded %s (%d half-moves).", path, len(history))
 			}
 			continue
 		case "resign":
@@ -368,7 +443,7 @@ func main() {
 					continue
 				}
 			}
-			fen, history, result = InitialFEN, nil, "*"
+			fen, history, result, savedFile = InitialFEN, nil, "*", ""
 			if err := stockfish.Send("ucinewgame"); err != nil {
 				notice = "Stockfish error: " + err.Error()
 				continue

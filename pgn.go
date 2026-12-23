@@ -9,11 +9,11 @@ import (
 	"time"
 )
 
-const GamePGNFile = "game.pgn"
+const DefaultPGNFile = "game.pgn"
 
 var pgnTagPattern = regexp.MustCompile(`^\[([A-Za-z0-9_]+)\s+"((?:\\.|[^"\\])*)"\]$`)
 
-func SavePGN(history []Move, result, playerColor string) error {
+func SavePGN(path string, history []Move, result, playerColor string) error {
 	if result == "" {
 		result = "*"
 	}
@@ -45,15 +45,15 @@ func SavePGN(history []Move, result, playerColor string) error {
 	out.WriteString(result)
 	out.WriteByte('\n')
 
-	return os.WriteFile(GamePGNFile, []byte(out.String()), 0644)
+	return os.WriteFile(path, []byte(out.String()), 0644)
 }
 
 // LoadPGN loads a standard-starting-position game by replaying each SAN move
 // through Stockfish. It returns a complete new game state only on success.
-func LoadPGN(stockfish *Stockfish, defaultPlayerColor string) (string, []Move, string, string, error) {
-	file, err := os.Open(GamePGNFile)
+func LoadPGN(stockfish *Stockfish, path, defaultPlayerColor string) (string, []Move, string, string, error) {
+	file, err := os.Open(path)
 	if err != nil {
-		return "", nil, "", defaultPlayerColor, fmt.Errorf("open %s: %w", GamePGNFile, err)
+		return "", nil, "", defaultPlayerColor, fmt.Errorf("open %s: %w", path, err)
 	}
 	defer file.Close()
 
@@ -65,6 +65,9 @@ func LoadPGN(stockfish *Stockfish, defaultPlayerColor string) (string, []Move, s
 	for scanner.Scan() {
 		line := strings.TrimPrefix(strings.TrimSpace(scanner.Text()), "\uFEFF")
 		if matches := pgnTagPattern.FindStringSubmatch(line); matches != nil {
+			if strings.TrimSpace(movetext.String()) != "" {
+				break // A second game starts here; only the first is loaded.
+			}
 			key, value := strings.ToLower(matches[1]), unescapePGNTag(matches[2])
 			switch key {
 			case "white":
@@ -78,10 +81,10 @@ func LoadPGN(stockfish *Stockfish, defaultPlayerColor string) (string, []Move, s
 			case "result":
 				declaredResult = value
 			case "fen":
-				return "", nil, "", playerColor, fmt.Errorf("%s uses a custom starting position; only standard chess games are supported", GamePGNFile)
+				return "", nil, "", playerColor, fmt.Errorf("%s uses a custom starting position; only standard chess games are supported", path)
 			case "setup":
 				if value == "1" {
-					return "", nil, "", playerColor, fmt.Errorf("%s uses a custom starting position; only standard chess games are supported", GamePGNFile)
+					return "", nil, "", playerColor, fmt.Errorf("%s uses a custom starting position; only standard chess games are supported", path)
 				}
 			}
 			continue
@@ -90,12 +93,12 @@ func LoadPGN(stockfish *Stockfish, defaultPlayerColor string) (string, []Move, s
 		movetext.WriteByte('\n')
 	}
 	if err := scanner.Err(); err != nil {
-		return "", nil, "", playerColor, fmt.Errorf("read %s: %w", GamePGNFile, err)
+		return "", nil, "", playerColor, fmt.Errorf("read %s: %w", path, err)
 	}
 
 	tokens, err := tokenizePGNMovetext(movetext.String())
 	if err != nil {
-		return "", nil, "", playerColor, fmt.Errorf("parse %s: %w", GamePGNFile, err)
+		return "", nil, "", playerColor, fmt.Errorf("parse %s: %w", path, err)
 	}
 
 	fen := InitialFEN
@@ -133,7 +136,7 @@ func LoadPGN(stockfish *Stockfish, defaultPlayerColor string) (string, []Move, s
 	}
 
 	if result == "" || result == "*" {
-		result, _, err = GameStatus(stockfish, fen)
+		result, _, err = GameStatus(stockfish, history, fen)
 		if err != nil {
 			return "", nil, "", playerColor, fmt.Errorf("check loaded game status: %w", err)
 		}
