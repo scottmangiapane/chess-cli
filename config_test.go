@@ -5,6 +5,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -33,6 +34,26 @@ func TestParseConfigRejectsInvalidOptions(t *testing.T) {
 	}
 	if _, err := parseConfig([]string{"-h"}, ""); !errors.Is(err, flag.ErrHelp) {
 		t.Errorf("-h: got %v", err)
+	}
+}
+
+func TestUsageListsEveryOption(t *testing.T) {
+	stderr := os.Stderr
+	defer func() { os.Stderr = stderr }()
+	output, err := os.Create(filepath.Join(t.TempDir(), "usage"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer output.Close()
+	os.Stderr = output
+	_, _ = parseConfig([]string{"-h"}, "")
+
+	usage, err := os.ReadFile(output.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Count(string(usage), "\n  -"), reflect.TypeOf(Config{}).NumField(); got != want {
+		t.Errorf("got %d options, want %d:\n%s", got, want, usage)
 	}
 }
 

@@ -17,20 +17,20 @@ MOVES
   Coordinates also work: e2e4, e7e8q
 
 COMMANDS
-  help               Show help
   hint               Suggest a move
-  depth [N]          Show or change search depth
-  skill [0-20]       Show or change Stockfish's strength
   undo               Undo the last turn, or resume a resigned game
+  resign             Resign the game
+  new [white|black]  Start a new game
   save [FILE]        Save the game (default game.pgn)
   load [FILE]        Load a game (default game.pgn)
-  new [white|black]  Start a new game
+  depth [N]          Show or change search depth
+  skill [0-20]       Show or change Stockfish's strength
   theme [classic|midnight|forest]
                      Change the board theme
   pieces [unicode|letters]
                      Change how pieces are displayed
-  resign             Resign the game
   fen                Print the current FEN
+  help               Show help
   quit               Exit
 `
 
@@ -94,15 +94,18 @@ func (s *session) execute(input string) string {
 	args := fields[1:]
 
 	switch strings.ToLower(fields[0]) {
-	case "help":
-		fmt.Print(helpText)
-		s.pause()
-		return ""
-	case "fen":
-		// Printed outside the panel so it stays on one line for copying.
-		fmt.Println("\n" + s.game.FEN)
-		s.pause()
-		return ""
+	case "hint":
+		return s.hint()
+	case "undo":
+		return s.undo()
+	case "resign":
+		return s.resign()
+	case "new":
+		return s.newGame(args)
+	case "save":
+		return s.save(fileArgument(input))
+	case "load":
+		return s.load(fileArgument(input))
 	case "depth":
 		return updateSetting("Depth", &s.config.Depth, args, parseDepth)
 	case "skill":
@@ -111,18 +114,15 @@ func (s *session) execute(input string) string {
 		return updateSetting("Theme", &s.config.Theme, args, parseTheme)
 	case "pieces":
 		return updateSetting("Pieces", &s.config.Pieces, args, parsePieceStyle)
-	case "hint":
-		return s.hint()
-	case "undo":
-		return s.undo()
-	case "save":
-		return s.save(fileArgument(input))
-	case "load":
-		return s.load(fileArgument(input))
-	case "resign":
-		return s.resign()
-	case "new":
-		return s.newGame(args)
+	case "fen":
+		// Printed outside the panel so it stays on one line for copying.
+		fmt.Println("\n" + s.game.FEN)
+		s.pause()
+		return ""
+	case "help":
+		fmt.Print(helpText)
+		s.pause()
+		return ""
 	default:
 		return s.playMove(input)
 	}

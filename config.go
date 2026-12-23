@@ -14,14 +14,14 @@ import (
 )
 
 type Config struct {
-	StockfishPath string
 	Depth         int
 	Skill         int
-	Threads       int
-	HashMB        int
-	NoColor       bool
 	Theme         string
 	Pieces        string
+	NoColor       bool
+	StockfishPath string
+	Threads       int
+	HashMB        int
 }
 
 // validate checks option values and normalizes the theme and piece style.
@@ -43,17 +43,21 @@ func (config *Config) validate() error {
 	return err
 }
 
+// optionNames lists the options in the order that -h shows them, because the flag
+// package only lists them alphabetically.
+var optionNames = []string{"depth", "skill", "theme", "pieces", "no-color", "stockfish", "threads", "hash-mb"}
+
 // parseConfig combines the built-in defaults, the config file at configPath,
 // and the command-line flags in args, with later sources taking precedence.
 func parseConfig(args []string, configPath string) (Config, error) {
 	config := Config{
-		StockfishPath: DefaultStockfishName,
 		Depth:         8,
 		Skill:         MaxSkill,
-		Threads:       runtime.NumCPU(),
-		HashMB:        256,
 		Theme:         "classic",
 		Pieces:        "unicode",
+		StockfishPath: DefaultStockfishName,
+		Threads:       runtime.NumCPU(),
+		HashMB:        256,
 	}
 
 	flags := flag.NewFlagSet("chess-cli", flag.ContinueOnError)
@@ -61,21 +65,22 @@ func parseConfig(args []string, configPath string) (Config, error) {
 	flags.Usage = func() {
 		fmt.Fprintln(os.Stderr, "Usage: chess-cli [options]")
 		fmt.Fprintln(os.Stderr, "Options:")
-		flags.VisitAll(func(option *flag.Flag) {
+		for _, name := range optionNames {
+			option := flags.Lookup(name)
 			fmt.Fprintf(os.Stderr, "  -%s (default %s): %s\n", option.Name, option.DefValue, option.Usage)
-		})
+		}
 		if configPath != "" {
 			fmt.Fprintf(os.Stderr, "Defaults can be changed in %s\n", configPath)
 		}
 	}
-	flags.StringVar(&config.StockfishPath, "stockfish", config.StockfishPath, "Stockfish executable path")
 	flags.IntVar(&config.Depth, "depth", config.Depth, "search depth")
 	flags.IntVar(&config.Skill, "skill", config.Skill, "Stockfish skill level, 0 (weakest) to 20")
-	flags.IntVar(&config.Threads, "threads", config.Threads, "Stockfish threads")
-	flags.IntVar(&config.HashMB, "hash-mb", config.HashMB, "Stockfish hash size in MB")
-	flags.BoolVar(&config.NoColor, "no-color", false, "disable terminal colors")
 	flags.StringVar(&config.Theme, "theme", config.Theme, "board theme (classic|midnight|forest)")
 	flags.StringVar(&config.Pieces, "pieces", config.Pieces, "piece style (unicode|letters)")
+	flags.BoolVar(&config.NoColor, "no-color", false, "disable terminal colors")
+	flags.StringVar(&config.StockfishPath, "stockfish", config.StockfishPath, "Stockfish executable path")
+	flags.IntVar(&config.Threads, "threads", config.Threads, "Stockfish threads")
+	flags.IntVar(&config.HashMB, "hash-mb", config.HashMB, "Stockfish hash size in MB")
 
 	if err := flags.Parse(args); err != nil {
 		return config, err
