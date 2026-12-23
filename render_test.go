@@ -29,15 +29,8 @@ func TestBoardHighlightsLastMove(t *testing.T) {
 	}
 }
 
-func disableColors(t *testing.T) {
-	t.Helper()
-	colorsEnabled = false
-	t.Cleanup(func() { colorsEnabled = true })
-}
-
 func TestBoardOrientation(t *testing.T) {
-	disableColors(t)
-	config := Config{Theme: "classic", Pieces: "letters"}
+	config := Config{NoColor: true, Pieces: "letters"}
 	for _, color := range []string{"w", "b"} {
 		for _, compact := range []bool{false, true} {
 			lines := boardLines(newGame(color), config, compact)
@@ -58,13 +51,12 @@ func TestBoardOrientation(t *testing.T) {
 }
 
 func TestPanelShowsRecentMovesAndResult(t *testing.T) {
-	disableColors(t)
 	game := newGame("w")
 	game.Result = "1-0"
 	for i := 0; i < 11; i++ {
 		game.History = append(game.History, Move{SAN: fmt.Sprintf("m%d", i)})
 	}
-	panel := strings.Join(panelLines(game, Config{Theme: "classic"}, "a notice", 32), "\n")
+	panel := strings.Join(panelLines(game, Config{NoColor: true}, "a notice", 32), "\n")
 	for _, want := range []string{"2 earlier moves\n3. m4 m5\n", "\n6. m10\n", "1-0", "a notice"} {
 		if !strings.Contains(panel, want) {
 			t.Errorf("panel is missing %q:\n%s", want, panel)

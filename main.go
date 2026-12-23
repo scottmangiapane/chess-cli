@@ -16,7 +16,6 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
-	colorsEnabled = !config.NoColor
 
 	stockfish, err := startStockfish(config.StockfishPath, config.Threads, config.HashMB)
 	if err != nil {

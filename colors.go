@@ -2,6 +2,7 @@ package main
 
 import "fmt"
 
+// Theme holds hex colors. Text painted with an empty color is left plain.
 type Theme struct {
 	LightSquare string
 	DarkSquare  string
@@ -30,17 +31,23 @@ var themes = map[string]Theme{
 
 var themeNames = []string{"classic", "midnight", "forest"}
 
-var colorsEnabled = true
+// theme returns the chosen theme, or one without colors if they are disabled.
+func (config *Config) theme() Theme {
+	if config.NoColor {
+		return Theme{}
+	}
+	return themes[config.Theme]
+}
 
 func paint(text, foreground, background string) string {
-	if !colorsEnabled {
+	if foreground == "" {
 		return text
 	}
 	return colorCode(38, foreground) + colorCode(48, background) + text + "\033[0m"
 }
 
 func paintText(text, foreground string) string {
-	if !colorsEnabled {
+	if foreground == "" {
 		return text
 	}
 	return colorCode(38, foreground) + text + "\033[0m"

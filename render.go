@@ -49,7 +49,7 @@ func renderGame(game Game, config Config, notice string, width int) {
 
 func boardLines(game Game, config Config, compact bool) []string {
 	board := parseBoard(game.FEN)
-	theme := themes[config.Theme]
+	theme := config.theme()
 	margin, cellEnd := "  ", " "
 	if compact {
 		margin, cellEnd = " ", ""
@@ -113,7 +113,7 @@ func pieceLabel(piece rune, style string) string {
 }
 
 func panelLines(game Game, config Config, notice string, width int) []string {
-	theme := themes[config.Theme]
+	theme := config.theme()
 	lines := []string{
 		paintText("YOU: "+colorName(game.PlayerColor), theme.Text),
 		paintText(fmt.Sprintf("STOCKFISH · DEPTH %d · SKILL %d", config.Depth, config.Skill), theme.Muted),
