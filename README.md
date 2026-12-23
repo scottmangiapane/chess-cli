@@ -19,7 +19,7 @@ chess-cli
 
 If the command isn't found, add Go's bin directory (`$(go env GOPATH)/bin`) to your `PATH`. To build from a clone instead, run `go build -o chess-cli .` and start it with `./chess-cli`.
 
-You play White by default. Use `new black` to play Black. Run `chess-cli -h` for startup options. Options are configured with command-line flags only; use a shell alias for preferred defaults.
+You play White by default. Use `new black` to play Black. Run `chess-cli -h` for startup options.
 
 | Flag | Default | Description |
 |---|---:|---|
@@ -33,6 +33,20 @@ You play White by default. Use `new black` to play Black. Run `chess-cli -h` for
 | `-pieces STYLE` | `unicode` | `unicode` or `letters` |
 
 Example: `chess-cli -theme midnight -pieces letters -depth 12`.
+
+### Config file
+
+To change the defaults, create `~/.config/chess-cli/config` (or `$XDG_CONFIG_HOME/chess-cli/config`). It takes the same options as the command line, one per line:
+
+```
+# Lines starting with # are comments
+theme = midnight
+pieces = letters
+depth = 12
+no-color = true
+```
+
+Command-line flags override the file, e.g. `-no-color=false`.
 
 ## Test
 

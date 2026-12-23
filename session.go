@@ -1,11 +1,9 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -310,38 +308,4 @@ func updateSetting[T any](name string, value *T, args []string, parse func(strin
 	}
 	*value = parsed
 	return fmt.Sprintf("%s set to %v.", name, parsed)
-}
-
-func parseDepth(value string) (int, error) {
-	depth, err := strconv.Atoi(value)
-	if err != nil || depth < 1 {
-		return 0, errors.New("Depth must be a positive integer.")
-	}
-	return depth, nil
-}
-
-func parseSkill(value string) (int, error) {
-	skill, err := strconv.Atoi(value)
-	if err != nil || skill < 0 || skill > MaxSkill {
-		return 0, fmt.Errorf("Skill must be between 0 and %d.", MaxSkill)
-	}
-	return skill, nil
-}
-
-func parseTheme(value string) (string, error) {
-	return parseChoice("theme", value, themeNames)
-}
-
-func parsePieceStyle(value string) (string, error) {
-	return parseChoice("pieces", value, pieceStyles)
-}
-
-func parseChoice(kind, value string, choices []string) (string, error) {
-	value = strings.ToLower(strings.TrimSpace(value))
-	for _, choice := range choices {
-		if value == choice {
-			return value, nil
-		}
-	}
-	return "", fmt.Errorf("invalid %s %q; choose one of: %s", kind, value, strings.Join(choices, ", "))
 }
