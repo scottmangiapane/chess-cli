@@ -3,11 +3,12 @@ package main
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"golang.org/x/term"
 )
 
 var pieceStyles = []string{"unicode", "letters"}
@@ -172,15 +173,9 @@ func clearScreen() {
 }
 
 func terminalWidth() int {
-	command := exec.Command("stty", "size")
-	command.Stdin = os.Stdin
-	output, err := command.Output()
-	if err != nil {
+	width, _, err := term.GetSize(int(os.Stdout.Fd()))
+	if err != nil || width < 1 {
 		return 80
 	}
-	var rows, columns int
-	if _, err := fmt.Sscan(string(output), &rows, &columns); err != nil || columns < 1 {
-		return 80
-	}
-	return columns
+	return width
 }
