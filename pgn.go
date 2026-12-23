@@ -144,53 +144,38 @@ func isPGNResult(token string) bool {
 // numbers from SAN even when they are attached (for example, "1.e4").
 func tokenizePGNMovetext(input string) ([]string, error) {
 	var clean strings.Builder
-	braceDepth, variationDepth := 0, 0
-	inLineComment := false
+	inLineComment, inBraceComment := false, false
+	variationDepth := 0
 
 	for _, r := range input {
 		switch {
 		case inLineComment:
-			if r == '\n' {
-				inLineComment = false
-				clean.WriteByte(' ')
-			}
-		case braceDepth > 0:
-			if r == '{' {
-				braceDepth++
-			} else if r == '}' {
-				braceDepth--
-				if braceDepth == 0 {
-					clean.WriteByte(' ')
-				}
-			}
-		case variationDepth > 0:
-			if r == '(' {
-				variationDepth++
-			} else if r == ')' {
-				variationDepth--
-				if variationDepth == 0 {
-					clean.WriteByte(' ')
-				}
-			}
+			inLineComment = r != '\n'
+		case inBraceComment:
+			inBraceComment = r != '}' // Brace comments do not nest.
 		case r == ';':
 			inLineComment = true
+			clean.WriteByte(' ')
 		case r == '{':
-			braceDepth = 1
+			inBraceComment = true
 			clean.WriteByte(' ')
 		case r == '(':
-			variationDepth = 1
+			variationDepth++
 			clean.WriteByte(' ')
 		case r == ')':
-			return nil, fmt.Errorf("unexpected closing variation parenthesis")
-		default:
+			variationDepth--
+			if variationDepth < 0 {
+				return nil, errors.New("unexpected closing variation parenthesis")
+			}
+		case variationDepth == 0:
 			clean.WriteRune(r)
 		}
 	}
-	if braceDepth != 0 {
-		return nil, fmt.Errorf("unterminated brace comment")
+	if inBraceComment {
+		return nil, errors.New("unterminated brace comment")
 	}
 	if variationDepth != 0 {
-		return nil, fmt.Errorf("unterminated variation")
+		return nil, errors.New("unterminated variation")
 	}
 
 	var tokens []string

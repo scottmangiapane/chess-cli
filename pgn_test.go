@@ -20,6 +20,21 @@ func TestTokenizePGNMovetext(t *testing.T) {
 	}
 }
 
+func TestTokenizePGNMovetextComments(t *testing.T) {
+	want := []string{"e4", "e5", "*"}
+	for _, input := range []string{
+		"1. e4{a { b}e5 *",
+		"1. e4 (1. d4 {:)} d5) e5 *",
+		"1. e4 (1. d4 {:(} d5) e5 *",
+		"1. e4 (1. d4 ; :)\n d5) e5 *",
+		"1. e4 {; (} e5 *",
+	} {
+		if got, err := tokenizePGNMovetext(input); err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("%q: got %q, %v; want %q", input, got, err, want)
+		}
+	}
+}
+
 func TestPGNRoundTrip(t *testing.T) {
 	stockfish := startTestEngine(t)
 	want := playMoves(t, stockfish, "f2f3 e7e5 g2g4 d8h4")
