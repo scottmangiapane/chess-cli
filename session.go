@@ -226,7 +226,7 @@ func (s *session) load(path string) string {
 
 func (s *session) resign() string {
 	if s.game.Result != "*" {
-		return ""
+		return gameOverNotice
 	}
 	s.game.Result = "0-1"
 	if s.game.PlayerColor == "b" {

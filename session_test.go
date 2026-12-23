@@ -95,6 +95,7 @@ func TestResign(t *testing.T) {
 		expectGame(t, s, 2, result, color)
 		expectNotice(t, s, "Nf3", "ended")
 		expectNotice(t, s, "hint", "ended")
+		expectNotice(t, s, "resign", "ended")
 		expectGame(t, s, 2, result, color)
 		expectNotice(t, s, "undo", "resumed")
 		expectGame(t, s, 2, "*", color)
