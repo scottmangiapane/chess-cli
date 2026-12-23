@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
 	"io"
@@ -44,7 +43,7 @@ const gameOverNotice = "The game has ended. Type 'new' to start another game."
 type session struct {
 	stockfish *Stockfish
 	config    Config
-	input     *bufio.Scanner
+	input     *lineReader
 	game      Game
 	notice    string
 	savedFile string // Saving here again needs no confirmation.
@@ -54,7 +53,7 @@ func newSession(stockfish *Stockfish, config Config, input io.Reader) *session {
 	return &session{
 		stockfish: stockfish,
 		config:    config,
-		input:     bufio.NewScanner(input),
+		input:     newLineReader(input),
 		game:      newGame("w"),
 	}
 }
@@ -74,12 +73,13 @@ func (s *session) run() error {
 		clearScreen()
 		renderGame(s.game, s.config, s.notice, terminalWidth())
 
-		fmt.Print("\n> ")
-		if !s.input.Scan() {
+		fmt.Println()
+		line, ok := s.input.read("> ")
+		if !ok {
 			return nil
 		}
 		s.notice = ""
-		input := strings.TrimSpace(s.input.Text())
+		input := strings.TrimSpace(line)
 		if input == "" {
 			continue
 		}
@@ -273,14 +273,14 @@ func (s *session) saveRecovery() {
 }
 
 func (s *session) pause() {
-	fmt.Print("\nPress Enter to continue...")
-	s.input.Scan()
+	fmt.Println()
+	s.input.read("Press Enter to continue...")
 }
 
 func (s *session) confirm(question string) bool {
-	fmt.Print("\n" + question + " [y/N] ")
-	s.input.Scan()
-	answer := strings.ToLower(strings.TrimSpace(s.input.Text()))
+	fmt.Println()
+	line, _ := s.input.read(question + " [y/N] ")
+	answer := strings.ToLower(strings.TrimSpace(line))
 	return answer == "y" || answer == "yes"
 }
 

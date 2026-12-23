@@ -46,6 +46,8 @@ Tests that need Stockfish are skipped if it isn't on `PATH`.
 
 Enter moves in chess notation (`e4`, `Nf3`, `O-O`) or coordinate notation (`e2e4`). Commands: `help`, `fen`, `hint`, `depth [N]`, `skill [0-20]`, `theme [NAME]`, `pieces [unicode|letters]`, `undo`, `save [FILE]`, `load [FILE]`, `resign`, `new [white|black]`, and `quit`. `save` and `load` use `game.pgn` in the current directory unless you give a file name. `undo` after resigning resumes the game.
 
+Use the arrow keys to edit a line before entering it, or to recall earlier ones.
+
 For an easier opponent, lower the skill level: `skill 0` is the weakest. Hints always use full strength.
 
 Games are drawn automatically by stalemate, threefold repetition, the fifty-move rule, or insufficient material.
